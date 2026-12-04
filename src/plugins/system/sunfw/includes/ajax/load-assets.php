@@ -42,16 +42,32 @@ class SunFwAjaxLoadAssets extends SunFwAjax
 		$scripts = explode(',', $scripts);
 		$content = '';
 
+		$root = realpath(JPATH_ROOT);
+
 		foreach ($scripts as $script)
 		{
-			if (is_file($script = JPATH_ROOT . '/' . ltrim($script, '/')))
-			{
-				$content .= ";\n" . file_get_contents($script);
+			// Only serve .js files from a template's js folder or the framework's
+			// assets. Anything else (configuration.php, ../ paths) is skipped.
+			$script = realpath(JPATH_ROOT . '/' . ltrim($script, '/'));
 
-				if (preg_match('#/templates/[^/]+/js/template\.js#', $script))
-				{
-					$content = preg_replace('#jQuery\s*\(\s*window\s*\)\s*\.load\s*\(#', "window.addEventListener('load', ", $content);
-				}
+			if ($script === false || !is_file($script) || strtolower(pathinfo($script, PATHINFO_EXTENSION)) !== 'js')
+			{
+				continue;
+			}
+
+			$relative = str_replace('\\', '/', substr($script, strlen($root)));
+
+			if (strpos($script, $root . DIRECTORY_SEPARATOR) !== 0
+				|| !preg_match('#^/(templates/[^/]+/js/|plugins/system/sunfw/assets/)#', $relative))
+			{
+				continue;
+			}
+
+			$content .= ";\n" . file_get_contents($script);
+
+			if (preg_match('#/templates/[^/]+/js/template\.js$#', $relative))
+			{
+				$content = preg_replace('#jQuery\s*\(\s*window\s*\)\s*\.load\s*\(#', "window.addEventListener('load', ", $content);
 			}
 		}
 

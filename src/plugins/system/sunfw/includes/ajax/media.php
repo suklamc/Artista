@@ -46,10 +46,11 @@ class SunFwAjaxMedia extends SunFwAjax
 
 	/**
 	 * Define supported file extensions for exploring and uploading, e.g. 'bmp,gif,jpg,png'.
+	 * Never '*': this list is what keeps scripts out of the upload action.
 	 *
 	 * @var  string
 	 */
-	protected $extensions = '*';
+	protected $extensions = 'bmp,gif,ico,jpg,jpeg,png,webp,eot,otf,ttf,woff,woff2';
 
 	public function __construct()
 	{
@@ -197,15 +198,24 @@ class SunFwAjaxMedia extends SunFwAjax
 
 	public function uploadAction()
 	{
+		if (empty($_FILES['file']) || !is_array($_FILES['file']) || !is_string($_FILES['file']['name'])
+			|| !is_uploaded_file($_FILES['file']['tmp_name']))
+		{
+			jexit(Text::_('SUNFW_UPLOADED_FILE_TYPE_NOT_SUPPORTED'));
+		}
+
+		$file = $_FILES['file'];
+		$file['name'] = basename(str_replace('\\', '/', $file['name']));
+
 		// Check if uploaded file is allowed?
-		if (!preg_match("#{$this->filter}#", $_FILES['file']['name']) || !SunFwUtils::check_upload($_FILES['file']) ||
-			 !SunFwUtils::check_xss($_FILES['file']['tmp_name']))
+		if ($this->extensions === '*' || !preg_match("#{$this->filter}#i", $file['name']) || !SunFwUtils::check_upload($file) ||
+			 !SunFwUtils::check_xss($file['tmp_name']))
 		{
 			jexit(Text::_('SUNFW_UPLOADED_FILE_TYPE_NOT_SUPPORTED'));
 		}
 
 		// Move uploaded file to target directory.
-		if (!SunFwFile::upload($_FILES['file']['tmp_name'], $this->work_dir . '/' . $_FILES['file']['name']))
+		if (!SunFwFile::upload($file['tmp_name'], $this->work_dir . '/' . $file['name']))
 		{
 			jexit(Text::_('SUNFW_MOVE_UPLOAD_FILE_FAIL'));
 		}

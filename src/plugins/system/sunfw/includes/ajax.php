@@ -120,20 +120,14 @@ class SunFwAjax
 				throw new Exception('Invalid Token');
 			}
 
-			// Verify user permission.
-			if (SunFwCompat::isClient('administrator') && !empty($_SERVER['HTTP_REFERER']))
+			// Verify user permission. The form token alone is not enough: every
+			// front-end page hands one out (see SunFwSite::loadAssets), so
+			// anonymous visitors could reach the upload and save actions.
+			if (!self::isAllowed($context, $action))
 			{
-				$referer = explode('/index.php?', $_SERVER['HTTP_REFERER']);
+				header('HTTP/1.1 403 Forbidden');
 
-				parse_str($referer[1], $referer);
-
-				if ($referer['option'] != 'com_ajax' && !Factory::getUser()->authorise('core.manage', $referer['option']))
-				{
-					// Set 403 header.
-					header('HTTP/1.1 403 Forbidden');
-
-					throw new Exception('JERROR_ALERTNOAUTHOR');
-				}
+				throw new Exception('JERROR_ALERTNOAUTHOR');
 			}
 
 			// Generate context class.
@@ -203,6 +197,60 @@ class SunFwAjax
 		}
 
 		return true;
+	}
+
+	/**
+	 * Contexts that guests may call on the front end, with the actions allowed.
+	 *
+	 * @var  array
+	 */
+	protected static $publicActions = array(
+		'load-assets' => array('get-js', 'getjs')
+	);
+
+	/**
+	 * Decide whether the current user may run an Ajax action.
+	 *
+	 * Front end: only the public actions above.
+	 * Administrator: a logged-in user who may manage templates. Article and
+	 * menu-item editors may additionally read the template's extra options
+	 * (context "admin", action "get"), which onContentPrepareForm adds to
+	 * those edit forms.
+	 *
+	 * @param   string  $context  Requested context.
+	 * @param   string  $action   Requested action.
+	 *
+	 * @return  boolean
+	 */
+	protected static function isAllowed($context, $action)
+	{
+		$context = strtolower($context);
+		$action = strtolower($action);
+
+		if (isset(self::$publicActions[$context]) && in_array($action, self::$publicActions[$context], true))
+		{
+			return true;
+		}
+
+		if (!SunFwCompat::isClient('administrator'))
+		{
+			return false;
+		}
+
+		$user = Factory::getUser();
+
+		if ($user->guest || !$user->authorise('core.login.admin'))
+		{
+			return false;
+		}
+
+		if ($user->authorise('core.manage', 'com_templates'))
+		{
+			return true;
+		}
+
+		return $context === 'admin' && $action === 'get'
+			&& ($user->authorise('core.manage', 'com_content') || $user->authorise('core.manage', 'com_menus'));
 	}
 
 	/**

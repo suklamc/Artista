@@ -76,7 +76,7 @@ class SunFwAjaxMediaSelector extends SunFwAjax
 		}
 
 		// Make sure the working directory is not outside the Joomla root.
-		if (strpos(realpath($this->abs_dir), realpath(JPATH_ROOT)) !== 0)
+		if (!self::isInsideRoot($this->abs_dir, true))
 		{
 			$this->abs_dir = JPATH_ROOT;
 			$this->rel_dir = '';
@@ -90,6 +90,81 @@ class SunFwAjaxMediaSelector extends SunFwAjax
 		{
 			$this->type = 'image';
 		}
+	}
+
+	/**
+	 * Check that a path is the Joomla root or somewhere below it.
+	 *
+	 * @param   string   $path       Absolute path. Need not exist yet if $mustExist is false.
+	 * @param   boolean  $allowRoot  Whether the Joomla root itself counts.
+	 * @param   boolean  $mustExist  Whether the path itself must already exist.
+	 *
+	 * @return  boolean
+	 */
+	protected static function isInsideRoot($path, $allowRoot = false, $mustExist = true)
+	{
+		$root = realpath(JPATH_ROOT);
+		$real = realpath($path);
+
+		// For a path that does not exist yet, check its parent folder instead.
+		if ($real === false && !$mustExist)
+		{
+			$parent = realpath(dirname($path));
+			$real = $parent === false ? false : $parent . DIRECTORY_SEPARATOR . basename($path);
+		}
+
+		if ($real === false || $root === false)
+		{
+			return false;
+		}
+
+		if ($real === $root)
+		{
+			return $allowRoot;
+		}
+
+		return strpos($real, $root . DIRECTORY_SEPARATOR) === 0;
+	}
+
+	/**
+	 * Check a file or folder name: no path separators, no dot-files.
+	 *
+	 * @param   string  $name  Name to check.
+	 *
+	 * @return  boolean
+	 */
+	protected static function isSafeName($name)
+	{
+		return is_string($name) && $name !== '' && $name[0] !== '.' && strpbrk($name, "/\\\x00") === false;
+	}
+
+	/**
+	 * Refuse with a JSON error and stop.
+	 *
+	 * @return  void
+	 */
+	protected function refuse()
+	{
+		jexit(json_encode(array(
+			'success' => false,
+			'message' => Text::_('SUNFW_UPLOADED_FILE_IS_NOT_ALLOWED')
+		)));
+	}
+
+	/**
+	 * Top-level folders of the Joomla install (and the root itself) may not be
+	 * deleted or renamed through the media selector.
+	 *
+	 * @param   string  $path  Absolute path.
+	 *
+	 * @return  boolean
+	 */
+	protected static function isProtectedFolder($path)
+	{
+		$root = realpath(JPATH_ROOT);
+		$real = realpath($path);
+
+		return $real === false || $real === $root || dirname($real) === $root;
 	}
 
 	public function indexAction()
@@ -141,8 +216,10 @@ class SunFwAjaxMediaSelector extends SunFwAjax
 	{
 		if (isset($_POST['data_uri']) && isset($_POST['filename']))
 		{
+			$_POST['filename'] = is_string($_POST['filename']) ? $_POST['filename'] : '';
+
 			// Verify uploaded file type.
-			if (!preg_match(self::$supported_file_types[$this->type], $_POST['filename']))
+			if (!self::isSafeName($_POST['filename']) || !preg_match(self::$supported_file_types[$this->type], $_POST['filename']))
 			{
 				jexit(json_encode(array(
 					'success' => false,
@@ -167,22 +244,43 @@ class SunFwAjaxMediaSelector extends SunFwAjax
 			// Create file.
 			$data = $_POST['data_uri'];
 
-			list($type, $data) = explode(';', $data);
-			list($temp, $data) = explode(',', $data);
-
-			$data = base64_decode($data);
-
-			file_put_contents($path, $data);
-
-			// Verify file content.
-			if (!SunFwUtils::check_upload($path) || !SunFwUtils::check_xss($path))
+			if (!is_string($data) || strpos($data, ',') === false)
 			{
-				unlink($path);
+				$this->refuse();
+			}
 
-				jexit(json_encode(array(
-					'success' => false,
-					'message' => Text::_('SUNFW_UPLOADED_FILE_IS_NOT_ALLOWED')
-				)));
+			list($temp, $data) = explode(',', $data, 2);
+
+			$data = base64_decode($data, true);
+
+			if ($data === false)
+			{
+				$this->refuse();
+			}
+
+			// Check the content in a temporary file first, so nothing unsafe is
+			// ever written inside the web root.
+			$tmp = tempnam(sys_get_temp_dir(), 'sunfw');
+
+			if ($tmp === false || file_put_contents($tmp, $data) === false)
+			{
+				$this->refuse();
+			}
+
+			if (!SunFwUtils::check_upload(array('name' => $_POST['filename'], 'tmp_name' => $tmp)) || !SunFwUtils::check_xss($tmp))
+			{
+				@unlink($tmp);
+
+				$this->refuse();
+			}
+
+			$moved = @rename($tmp, $path) || (@copy($tmp, $path) && @unlink($tmp));
+
+			if (!$moved)
+			{
+				@unlink($tmp);
+
+				$this->refuse();
 			}
 		}
 
@@ -202,6 +300,11 @@ class SunFwAjaxMediaSelector extends SunFwAjax
 	{
 		$name = $this->app->input->getString('name', '');
 		$path = $this->abs_dir . '/' . $name;
+
+		if (!self::isSafeName($name))
+		{
+			$this->refuse();
+		}
 
 		if (is_dir($path))
 		{
@@ -240,6 +343,11 @@ class SunFwAjaxMediaSelector extends SunFwAjax
 	 */
 	public function deleteFolderAction()
 	{
+		if (self::isProtectedFolder($this->abs_dir))
+		{
+			$this->refuse();
+		}
+
 		if (is_dir($this->abs_dir))
 		{
 			if (SunFwFolder::delete($this->abs_dir))
@@ -280,6 +388,11 @@ class SunFwAjaxMediaSelector extends SunFwAjax
 	 */
 	public function deleteFileAction()
 	{
+		if (!preg_match(self::$supported_file_types[$this->type], $this->abs_dir))
+		{
+			$this->refuse();
+		}
+
 		if (is_file($this->abs_dir))
 		{
 			if (SunFwFile::delete($this->abs_dir))
@@ -321,6 +434,12 @@ class SunFwAjaxMediaSelector extends SunFwAjax
 	public function renameFolderAction()
 	{
 		$newPath = trim($this->app->input->getString('newPath', ''), '\\/');
+
+		if (self::isProtectedFolder($this->abs_dir) || !self::isSafeName(basename($newPath))
+			|| !self::isInsideRoot(JPATH_ROOT . '/' . $newPath, false, false))
+		{
+			$this->refuse();
+		}
 
 		if (empty($newPath))
 		{
@@ -372,6 +491,16 @@ class SunFwAjaxMediaSelector extends SunFwAjax
 	public function renameFileAction()
 	{
 		$newPath = trim($this->app->input->getString('newPath', ''), '\\/');
+
+		// A file may only be renamed to another name of the same allowed type,
+		// so an image cannot be renamed to .php.
+		if (!preg_match(self::$supported_file_types[$this->type], $this->abs_dir)
+			|| !self::isSafeName(basename($newPath))
+			|| !preg_match(self::$supported_file_types[$this->type], $newPath)
+			|| !self::isInsideRoot(JPATH_ROOT . '/' . $newPath, false, false))
+		{
+			$this->refuse();
+		}
 
 		if (empty($newPath))
 		{

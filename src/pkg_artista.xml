@@ -2,8 +2,8 @@
 <extension type="package" method="upgrade">
 	<name>Artista</name>
 	<packagename>artista</packagename>
-	<version>3.0.0</version>
-	<creationDate>2026-10-13</creationDate>
+	<version>3.0.1</version>
+	<creationDate>2026-12-04</creationDate>
 	<author>Artriva Studios</author>
 	<authorUrl>https://github.com/suklamc/Artista</authorUrl>
 	<copyright>Copyright (C) 2012-2021 JoomlaShine.com. Copyright (C) 2026 Artriva Studios.</copyright>
