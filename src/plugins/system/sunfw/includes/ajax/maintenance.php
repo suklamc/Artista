@@ -126,7 +126,10 @@ class SunFwAjaxMaintenance extends SunFwAjax
 			throw new Exception(Text::_('SUNFW_ADVANCED_RESTORE_PARAMS_PACKAGE_FILE_NOT_FOUND'));
 		}
 		
-		if (!SunFwUtils::check_upload($backupFile['tmp_name']) || !SunFwUtils::check_xss($backupFile['tmp_name']))
+		// The backup is JSON read into the database, never saved as a web file.
+		// Its settings can legitimately hold HTML (custom code fields), so only
+		// the upload check runs here, not check_xss.
+		if (!SunFwUtils::check_upload(array('name' => 'backup.json', 'tmp_name' => $backupFile['tmp_name'])))
 		{
 			SunFwFile::delete($backupFile['tmp_name']);
 			

@@ -305,172 +305,64 @@ class SunFwUtils
 	 */
 	public static function check_upload($file, $options = array())
 	{
-		// Prepare options.
-		$options = array_merge($options, 
-			array(
-				'null_byte' => true, // Check for null byte in file name.
-				'forbidden_extensions' => array( // Check if file extension contains forbidden string (e.g. php matched .php, .xxx.php, .php.xxx and so on).
-					'php',
-					'phps',
-					'php5',
-					'php3',
-					'php4',
-					'inc',
-					'pl',
-					'cgi',
-					'fcgi',
-					'java',
-					'jar',
-					'py'
-				),
-				'php_tag_in_content' => true, // Check if file content contains <?php tag.
-				'shorttag_in_content' => true, // Check if file content contains short open tag.
-				'shorttag_extensions' => array( // File extensions that need to check if file content contains short open tag.
-					'inc',
-					'phps',
-					'class',
-					'php3',
-					'php4',
-					'php5',
-					'txt',
-					'dat',
-					'tpl',
-					'tmpl'
-				),
-				'fobidden_ext_in_content' => true, // Check if file content contains forbidden extensions.
-				'fobidden_ext_extensions' => array( // File extensions that need to check if file content contains forbidden extensions.
-					'zip',
-					'rar',
-					'tar',
-					'gz',
-					'tgz',
-					'bz2',
-					'tbz'
-				)
-			));
-		
-		// Check file name.
+		// Work out the path on disk and the name the file will be saved under.
 		$temp_name = is_array($file) ? $file['tmp_name'] : $file;
-		$intended_name = is_array($file) ? $file['name'] : $file;
-		
-		// Check for null byte in file name.
-		if ($options['null_byte'] && strstr($intended_name, "\x00"))
+		$intended_name = is_array($file) ? $file['name'] : basename($file);
+
+		if (!is_string($temp_name) || !is_string($intended_name) || $temp_name === '' || !is_file($temp_name))
 		{
 			return false;
 		}
-		
-		// Check if file extension contains forbidden string (e.g. php matched .php, .xxx.php, .php.xxx and so on).
-		if (!empty($options['forbidden_extensions']))
+
+		// Null bytes, path separators and dot-files (.htaccess, .user.ini and the
+		// like) are never valid upload names.
+		if (strpos($intended_name, "\x00") !== false || strpbrk($intended_name, '/\\') !== false
+			|| $intended_name === '' || $intended_name[0] === '.')
 		{
-			$exts = explode('.', $intended_name);
-			$exts = array_reverse($exts);
-			
-			array_pop($exts);
-			
-			$exts = array_map('strtolower', $exts);
-			
-			foreach ($options['forbidden_extensions'] as $ext)
-			{
-				if (in_array($ext, $exts))
-				{
-					return false;
-				}
-			}
+			return false;
 		}
-		
-		// Check file content.
-		if ($options['php_tag_in_content'] || $options['shorttag_in_content'] ||
-			 ( $options['fobidden_ext_in_content'] && !empty($options['forbidden_extensions']) ))
+
+		// Any executable or server-config extension anywhere in the name
+		// (shell.php, shell.php.jpg, shell.phtml, x.phar ...) is refused.
+		$exts = array_map('strtolower', array_slice(explode('.', $intended_name), 1));
+		$forbidden = array(
+			'php', 'php2', 'php3', 'php4', 'php5', 'php6', 'php7', 'php8', 'phps', 'pht', 'phtm', 'phtml',
+			'phar', 'pgif', 'shtml', 'shtm', 'inc', 'pl', 'cgi', 'fcgi', 'py', 'rb', 'sh', 'asp', 'aspx',
+			'jsp', 'java', 'jar', 'htaccess', 'htpasswd', 'ini'
+		);
+
+		if (array_intersect($exts, $forbidden))
 		{
-			$data = file_get_contents($temp_name);
-			
-			// Check if file content contains <?php tag.
-			if ($options['php_tag_in_content'] && stristr($data, '<?php'))
-			{
-				return false;
-			}
-			
-			// Check if file content contains short open tag.
-			if ($options['shorttag_in_content'])
-			{
-				$suspicious_exts = $options['shorttag_extensions'];
-				
-				if (empty($suspicious_exts))
-				{
-					$suspicious_exts = array(
-						'inc',
-						'phps',
-						'class',
-						'php3',
-						'php4',
-						'txt',
-						'dat',
-						'tpl',
-						'tmpl'
-					);
-				}
-				
-				// Check if file extension is in the list that need to check file content for short open tag.
-				$found = false;
-				
-				foreach ($suspicious_exts as $ext)
-				{
-					if (in_array($ext, $exts))
-					{
-						$found = true;
-						
-						break;
-					}
-				}
-			}
-			
-			// Check if file content contains forbidden extensions.
-			if ($options['fobidden_ext_in_content'] && !empty($options['forbidden_extensions']))
-			{
-				$suspicious_exts = $options['fobidden_ext_extensions'];
-				
-				if (empty($suspicious_exts))
-				{
-					$suspicious_exts = array(
-						'zip',
-						'rar',
-						'tar',
-						'gz',
-						'tgz',
-						'bz2',
-						'tbz'
-					);
-				}
-				
-				// Check if file extension is in the list that need to check file content for forbidden extensions.
-				$found = false;
-				
-				foreach ($suspicious_exts as $ext)
-				{
-					if (in_array($ext, $exts))
-					{
-						$found = true;
-						
-						break;
-					}
-				}
-				
-				if ($found)
-				{
-					foreach ($options['forbidden_extensions'] as $ext)
-					{
-						if (strstr($data, '.' . $ext))
-						{
-							return false;
-						}
-					}
-				}
-			}
-			
-			// Make sure any string, that need to be check in file content, does not truncated due to read boundary.
-			$data = substr($data, -10);
+			return false;
 		}
-		
+
+		// PHP code inside the file. A full "<?php" tag or a phar stub is refused
+		// for every file. Short tags ("<?=", "<? ") are refused too, except in
+		// genuine binary image and font files where those bytes can occur by
+		// chance; those types cannot be run as PHP once the name checks pass.
+		$data = file_get_contents($temp_name);
+
+		if ($data === false || stripos($data, '<?php') !== false || stripos($data, '__halt_compiler') !== false)
+		{
+			return false;
+		}
+
+		$binary = array('jpg', 'jpeg', 'png', 'gif', 'bmp', 'ico', 'webp', 'eot', 'otf', 'ttf', 'woff', 'woff2');
+		$last = end($exts);
+
+		if ((!$last || !in_array($last, $binary, true)) && preg_match('/<\?(=|\s)/', $data))
+		{
+			return false;
+		}
+
+		// Finally run Joomla's own upload safety check.
+		if (class_exists('Joomla\\CMS\\Filter\\InputFilter')
+			&& method_exists('Joomla\\CMS\\Filter\\InputFilter', 'isSafeFile')
+			&& !\Joomla\CMS\Filter\InputFilter::isSafeFile(array('name' => $intended_name, 'tmp_name' => $temp_name), $options))
+		{
+			return false;
+		}
+
 		return true;
 	}
 
@@ -485,7 +377,7 @@ class SunFwUtils
 	{
 		// Make sure the specified file does not contain unwanted tags.
 		$xss_check = file_get_contents(is_array($file) ? $file['tmp_name'] : $file);
-		$xss_check = substr($xss_check, -1, 256);
+		$xss_check = substr($xss_check, 0, 256);
 		
 		$html_tags = array(
 			'abbr',
